@@ -394,6 +394,37 @@
   .wrong-mark   { color: var(--red);   font-weight: 700; }
   .results-btns { display: flex; gap: 0.5rem; justify-content: center; }
 
+  /* ── LIBRARY: search, paging, edit ── */
+  .lib-toolbar { display: flex; gap: 0.5rem; margin-bottom: 0.8rem; scroll-margin-top: 0.5rem; }
+  .search-wrap { position: relative; flex: 1; min-width: 0; }
+  .search-wrap input {
+    width: 100%;
+    font-family: 'Inter', sans-serif; font-size: 1rem;
+    padding: 0.65rem 2.2rem 0.65rem 0.8rem;
+    border: 1px solid var(--rule); background: var(--paper); color: var(--ink); outline: none;
+    -webkit-appearance: none; border-radius: 0;
+  }
+  .search-wrap input:focus { border-color: var(--ink); }
+  .search-clear {
+    display: none; position: absolute; right: 0.2rem; top: 50%; transform: translateY(-50%);
+    background: none; border: none; cursor: pointer; color: var(--ink-mute); font-size: 0.95rem; padding: 0.5rem 0.6rem;
+  }
+  .lib-toolbar select {
+    font-family: 'Inter', sans-serif; font-size: 1rem;
+    padding: 0.65rem 0.6rem; border: 1px solid var(--rule); background: var(--paper); color: var(--ink); outline: none;
+    -webkit-appearance: none; border-radius: 0;
+  }
+  .edit-btn {
+    background: none; border: none; cursor: pointer; color: var(--ink-mute);
+    font-size: 1.1rem; padding: 0.3rem 0.4rem; flex-shrink: 0;
+  }
+  .vocab-item.editing { background: #fff3cf; }
+  .add-form.editing { border-color: var(--accent); background: #fbf1dc; }
+  .pager { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-top: 1rem; }
+  .pager .btn { padding: 0.6rem 0.9rem; }
+  .pager-info { font-size: 0.85rem; color: var(--ink-soft); text-align: center; }
+  .pager-info small { display: block; font-size: 0.7rem; color: var(--ink-mute); }
+
   /* ── HISTORY ── */
   .history-empty { text-align: center; color: var(--ink-mute); padding: 3rem 1rem; font-size: 0.9rem; }
   .history-list  { border: 1px solid var(--rule); }
@@ -492,7 +523,7 @@
       <span class="word-count" id="word-count">0 words</span>
     </div>
 
-    <div class="add-form">
+    <div class="add-form" id="add-form">
       <input id="inp-jp"      type="text" placeholder="日本語 (kana / kanji)"
              autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="none">
       <div class="add-form-row">
@@ -512,10 +543,24 @@
       </div>
       <input id="inp-en" type="text" placeholder="Meaning (English)"
              autocomplete="off" autocorrect="off">
-      <button class="btn full" onclick="addWord()">+ Add Word</button>
+      <button class="btn full" id="add-btn" onclick="addWord()">+ Add Word</button>
+      <button class="btn full secondary" id="cancel-edit-btn" onclick="cancelEdit()" style="display:none">Cancel</button>
     </div>
 
-    <div id="vocab-list-wrap"></div>
+    <div class="lib-toolbar" id="lib-toolbar">
+    <div class="search-wrap">
+      <input id="search-input" type="text" placeholder="Search words…" oninput="onSearch(this.value)"
+             autocomplete="off" spellcheck="false" autocorrect="off" autocapitalize="none">
+      <button class="search-clear" id="search-clear" onclick="clearSearch()" aria-label="Clear search">✕</button>
+    </div>
+    <select id="page-size" onchange="onPageSize(this.value)" aria-label="Words per page">
+      <option value="20">20 / page</option>
+      <option value="50">50 / page</option>
+      <option value="100">100 / page</option>
+    </select>
+  </div>
+
+  <div id="vocab-list-wrap"></div>
 
     <div class="io-row">
       <label class="btn secondary" style="cursor:pointer;display:flex;align-items:center;justify-content:center;">
@@ -689,42 +734,142 @@ function showView(name, tabEl) {
 /* ─── LIBRARY ─── */
 function saveVocab() { localStorage.setItem(KEY_VOCAB, JSON.stringify(vocab)); }
 
+const KEY_PAGESIZE = 'nihongo_flash_pagesize';
+let editingId   = null;
+let searchQuery = '';
+let currentPage = 1;
+let pageSize    = parseInt(localStorage.getItem(KEY_PAGESIZE)) || 20;
+if (![20, 50, 100].includes(pageSize)) pageSize = 20;
+document.getElementById('page-size').value = String(pageSize);
+
+function filteredVocab() {
+  const q = searchQuery.trim().toLowerCase();
+  if (!q) return vocab;
+  return vocab.filter(w =>
+    [w.jp, w.reading, w.en, w.type].some(f => (f || '').toLowerCase().includes(q)));
+}
+
 function addWord() {
   const jp      = document.getElementById('inp-jp').value.trim();
   const reading = document.getElementById('inp-reading').value.trim();
   const en      = document.getElementById('inp-en').value.trim();
   const type    = document.getElementById('inp-type').value;
+
   if (!jp || !en) { alert('Japanese and Meaning are required.'); return; }
+
+  // Editing an existing entry: overwrite its fields in place (id and order are kept)
+  if (editingId !== null) {
+    const w = vocab.find(x => x.id === editingId);
+    if (w) { w.jp = jp; w.reading = reading; w.en = en; w.type = type; }
+    saveVocab();
+    cancelEdit();            // clears the form and re-renders the list
+    updateSetupHint();
+    return;
+  }
+
   vocab.push({ id: Date.now(), jp, reading, en, type });
   saveVocab();
   renderVocabList();
   ['inp-jp','inp-reading','inp-en'].forEach(id => document.getElementById(id).value = '');
+  
   updateSetupHint();
+}
+
+function setEditUI(on) {
+  document.getElementById('add-form').classList.toggle('editing', on);
+  document.getElementById('add-btn').textContent = on ? 'Save Changes' : '+ Add Word';
+  document.getElementById('cancel-edit-btn').style.display = on ? '' : 'none';
+}
+
+function startEdit(id) {
+  const w = vocab.find(x => x.id === id);
+  if (!w) return;
+  editingId = id;
+  document.getElementById('inp-jp').value      = w.jp;
+  document.getElementById('inp-reading').value = w.reading || '';
+  document.getElementById('inp-en').value      = w.en;
+  document.getElementById('inp-type').value    = w.type || '';
+  setEditUI(true);
+  renderVocabList();   // highlights the row being edited
+  document.getElementById('add-form').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  document.getElementById('inp-jp').focus({ preventScroll: true });
+}
+
+function cancelEdit() {
+  editingId = null;
+  ['inp-jp','inp-reading','inp-en'].forEach(id => document.getElementById(id).value = '');
+  document.getElementById('inp-type').value = '';
+  setEditUI(false);
+  renderVocabList();
 }
 
 function deleteWord(id) {
   if (!confirm('Remove this entry?')) return;
   vocab = vocab.filter(w => w.id !== id);
   saveVocab();
-  renderVocabList();
+  if (editingId === id) cancelEdit(); else renderVocabList();
   updateSetupHint();
+}
+
+function onSearch(value) {
+  searchQuery = value;
+  currentPage = 1;
+  renderVocabList();
+}
+
+function clearSearch() {
+  const input = document.getElementById('search-input');
+  input.value = '';
+  onSearch('');
+  input.focus();
+}
+
+function onPageSize(value) {
+  pageSize = parseInt(value) || 20;
+  localStorage.setItem(KEY_PAGESIZE, String(pageSize));
+  currentPage = 1;
+  renderVocabList();
+}
+
+function goPage(p) {
+  currentPage = p;
+  renderVocabList();
+  document.getElementById('lib-toolbar').scrollIntoView({ block: 'start' });
+}
+
+/* Shared header work for renderVocabList: returns null if nothing to draw */
+function prepareList(wrap) {
+  const total = vocab.length;
+  const list  = filteredVocab();
+  const s     = n => n + ' word' + (n !== 1 ? 's' : '');
+  document.getElementById('word-count').textContent =
+    searchQuery.trim() ? `${list.length} of ${s(total)}` : s(total);
+  document.getElementById('search-clear').style.display = searchQuery ? 'block' : 'none';
+
+  if (!total) {
+    wrap.innerHTML = `<div class="empty-state"><div class="big">語</div>Add your first word above.</div>`;
+    return null;
+  }
+  if (!list.length) {
+    wrap.innerHTML = `<div class="empty-state">No words match “${esc(searchQuery)}”.</div>`;
+    return null;
+  }
+  const pages = Math.max(1, Math.ceil(list.length / pageSize));
+  currentPage = Math.min(Math.max(currentPage, 1), pages);
+  const start = (currentPage - 1) * pageSize;
+  return { list, pages, start, slice: list.slice(start, start + pageSize) };
 }
 
 function renderVocabList() {
   const wrap = document.getElementById('vocab-list-wrap');
-  document.getElementById('word-count').textContent =
-    vocab.length + ' word' + (vocab.length !== 1 ? 's' : '');
+  const ctx  = prepareList(wrap);
+  if (!ctx) return;
 
-  if (!vocab.length) {
-    wrap.innerHTML = `<div class="empty-state">
-      <div class="big">語</div>Add your first word above.</div>`;
-    return;
-  }
   const list = document.createElement('div');
   list.className = 'vocab-list';
-  vocab.forEach(w => {
+  ctx.slice.forEach(w => {
     const item = document.createElement('div');
-    item.className = 'vocab-item';
+    item.className = 'vocab-item' + (w.id === editingId ? ' editing' : '');
     item.innerHTML = `
       <div class="vocab-jp">${esc(w.jp)}</div>
       <div class="vocab-info">
@@ -732,11 +877,22 @@ function renderVocabList() {
         ${w.reading ? `<div class="vocab-reading">${esc(w.reading)}</div>` : ''}
       </div>
       ${w.type ? `<span class="tag">${esc(w.type)}</span>` : ''}
-      <button class="del-btn" onclick="deleteWord(${w.id})">✕</button>`;
+      <button class="edit-btn" title="Edit" onclick="startEdit(${w.id})">✎</button>
+      <button class="del-btn" title="Delete" onclick="deleteWord(${w.id})">✕</button>`;
     list.appendChild(item);
   });
   wrap.innerHTML = '';
   wrap.appendChild(list);
+
+  const first = ctx.start + 1, last = ctx.start + ctx.slice.length;
+  const atStart = currentPage <= 1, atEnd = currentPage >= ctx.pages;
+  const pager = document.createElement('div');
+  pager.className = 'pager';
+  pager.innerHTML = `
+    <button class="btn secondary" ${atStart ? 'disabled' : ''} onclick="goPage(${currentPage - 1})">‹ Prev</button>
+    <span class="pager-info">Page ${currentPage} / ${ctx.pages}<small>${first}–${last} of ${ctx.list.length}</small></span>
+    <button class="btn secondary" ${atEnd ? 'disabled' : ''} onclick="goPage(${currentPage + 1})">Next ›</button>`;
+  wrap.appendChild(pager);
 }
 
 function exportVocab() {
